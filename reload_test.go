@@ -1,6 +1,6 @@
 // WURFL InFuze Golang module
 //
-// Tests for ReloadRoot, ReloadRootFromMemory and the WithPatchesReloadableFromMemory Create option.
+// Tests for ReloadRoot and ReloadRootFromMemory.
 
 package wurfl_test
 
@@ -23,9 +23,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// The Wurfl type must keep satisfying the Updater interface, which now includes the reload methods.
-var _ wurfl.Updater = (*wurfl.Wurfl)(nil)
 
 const (
 	// reloadTestUA is a common smartphone User-Agent used to check that the engine still answers lookups.
@@ -130,10 +127,10 @@ func tempRoot(t *testing.T) string {
 	return dst
 }
 
-// newReloadEngine creates an engine on root with the given patches and options, destroyed when the test ends.
-func newReloadEngine(t *testing.T, root string, patches []string, opts ...wurfl.CreateOption) *wurfl.Wurfl {
+// newReloadEngine creates an engine on root with the given patches, destroyed when the test ends.
+func newReloadEngine(t *testing.T, root string, patches []string) *wurfl.Wurfl {
 	t.Helper()
-	w, err := wurfl.Create(root, patches, nil, -1, wurfl.WurflCacheProviderLru, "10000", opts...)
+	w, err := wurfl.Create(root, patches, nil, -1, wurfl.WurflCacheProviderLru, "10000")
 	require.NoError(t, err)
 	t.Cleanup(w.Destroy)
 	return w
@@ -538,8 +535,8 @@ func TestWurfl_Reload_DestroyedEngine(t *testing.T) {
 	assert.ErrorIs(t, w.ReloadRootFromMemory(zipData, wurfl.WurflUpdaterDataFormatZip), wurfl.ErrInvalidHandle)
 }
 
-func TestWurfl_Create_PatchesFromFile(t *testing.T) {
-	// without options patches behave as before: re-read from disk on every file reload, rejected by memory reloads
+func TestWurfl_Reload_WithPatches(t *testing.T) {
+	// patches are re-read from disk on every file reload and make memory reloads fail
 	_, zipData, _ := loadReloadTestData(t)
 	patch := filepath.Join(t.TempDir(), "patch.xml")
 	writeTestPatch(t, patch, "PatchV1")
@@ -552,78 +549,11 @@ func TestWurfl_Create_PatchesFromFile(t *testing.T) {
 
 	info := w.GetInfo()
 	err := w.ReloadRootFromMemory(zipData, wurfl.WurflUpdaterDataFormatZip)
-	assert.ErrorIs(t, err, wurfl.ErrInputOutputFailure, "memory reload must reject patches added without the option")
+	assert.ErrorIs(t, err, wurfl.ErrInputOutputFailure, "memory reload must fail when the engine has patches")
 	assert.Equal(t, info, w.GetInfo())
 	assert.Equal(t, "PatchV2", patchedBrand(t, w))
 
 	require.NoError(t, os.Remove(patch))
 	assert.ErrorIs(t, w.ReloadRoot(""), wurfl.ErrInputOutputFailure, "file reload must fail when the patch is gone")
 	assert.Equal(t, "PatchV2", patchedBrand(t, w))
-}
-
-func TestWurfl_Create_WithPatchesReloadableFromMemory(t *testing.T) {
-	patch := filepath.Join(t.TempDir(), "patch.xml")
-	writeTestPatch(t, patch, "PatchV1")
-	w := newReloadEngine(t, tempRoot(t), []string{patch}, wurfl.WithPatchesReloadableFromMemory())
-	deviceID := lookupDeviceID(t, w)
-	assert.Equal(t, "PatchV1", patchedBrand(t, w))
-
-	// memory reload reapplies the patch kept in memory
-	require.NoError(t, w.ReloadRootFromMemory(zipOf(t, markedXML(t, "PATCHED_FROM_MEMORY")), wurfl.WurflUpdaterDataFormatZip))
-	assert.Contains(t, w.GetInfo(), "PATCHED_FROM_MEMORY")
-	assert.Equal(t, "PatchV1", patchedBrand(t, w))
-	assert.Equal(t, deviceID, lookupDeviceID(t, w))
-
-	// the patch was read once by Create: edits on disk are ignored by file reloads too
-	writeTestPatch(t, patch, "PatchV2")
-	require.NoError(t, w.ReloadRoot(""))
-	assert.Equal(t, "PatchV1", patchedBrand(t, w))
-	assert.NotContains(t, w.GetInfo(), "PATCHED_FROM_MEMORY")
-
-	// with the patch file gone, both kinds of reload keep working
-	require.NoError(t, os.Remove(patch))
-	require.NoError(t, w.ReloadRoot(""))
-	assert.Equal(t, "PatchV1", patchedBrand(t, w))
-	require.NoError(t, w.ReloadRootFromMemory(gzOf(t, markedXML(t, "PATCH_FILE_GONE")), wurfl.WurflUpdaterDataFormatGz))
-	assert.Contains(t, w.GetInfo(), "PATCH_FILE_GONE")
-	assert.Equal(t, "PatchV1", patchedBrand(t, w))
-}
-
-func TestWurfl_Create_MissingPatch(t *testing.T) {
-	// a missing patch fails Create with the same error with or without the option
-	root := tempRoot(t)
-	missing := filepath.Join(t.TempDir(), "missing-patch.xml")
-
-	for _, opts := range [][]wurfl.CreateOption{nil, {wurfl.WithPatchesReloadableFromMemory()}} {
-		w, err := wurfl.Create(root, []string{missing}, nil, -1, wurfl.WurflCacheProviderLru, "10000", opts...)
-		assert.Nil(t, w)
-		assert.ErrorIs(t, err, wurfl.ErrInputOutputFailure, "options: %d", len(opts))
-
-		// an empty patch path is rejected
-		w, err = wurfl.Create(root, []string{""}, nil, -1, wurfl.WurflCacheProviderLru, "10000", opts...)
-		assert.Nil(t, w)
-		assert.ErrorIs(t, err, wurfl.ErrInvalidParameter, "options: %d", len(opts))
-	}
-}
-
-func TestWurfl_Create_Options(t *testing.T) {
-	_, zipData, _ := loadReloadTestData(t)
-	root := tempRoot(t)
-
-	tests := []struct {
-		name string
-		opts []wurfl.CreateOption
-	}{
-		{name: "nil option is ignored", opts: []wurfl.CreateOption{nil}},
-		{name: "option without patches", opts: []wurfl.CreateOption{wurfl.WithPatchesReloadableFromMemory()}},
-		{name: "option passed twice", opts: []wurfl.CreateOption{wurfl.WithPatchesReloadableFromMemory(), wurfl.WithPatchesReloadableFromMemory()}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			w := newReloadEngine(t, root, nil, tt.opts...)
-			deviceID := lookupDeviceID(t, w)
-			require.NoError(t, w.ReloadRootFromMemory(zipData, wurfl.WurflUpdaterDataFormatZip))
-			assert.Equal(t, deviceID, lookupDeviceID(t, w))
-		})
-	}
 }

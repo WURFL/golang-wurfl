@@ -264,25 +264,6 @@ type Updater interface {
 	UpdaterStop() error
 	SetUpdaterUserAgent(userAgent string) error
 	GetUpdaterUserAgent() string
-	ReloadRoot(newRoot string) error
-	ReloadRootFromMemory(data []byte, format int) error
-}
-
-// CreateOption customizes how Create builds the engine. Options are passed as trailing arguments to Create.
-type CreateOption func(*createConfig)
-
-// createConfig collects the settings applied by CreateOption values before the engine is loaded.
-type createConfig struct {
-	// patchesReloadableFromMemory keeps the patches in memory, so that ReloadRootFromMemory can reapply them.
-	patchesReloadableFromMemory bool
-}
-
-// WithPatchesReloadableFromMemory keeps the patches in memory so ReloadRootFromMemory can reapply them.
-// Patch files are read once by Create: later edits on disk are ignored by every reload until a new Create.
-func WithPatchesReloadableFromMemory() CreateOption {
-	return func(c *createConfig) {
-		c.patchesReloadableFromMemory = true
-	}
 }
 
 // Version is the current version of this package.
@@ -318,16 +299,7 @@ func Download(url string, folder string) error {
 // DEPRECATED: EngineTarget : As of 1.9.5.0 has no effect anymore
 // CacheProvider : WurflCacheProviderLru
 // CacheExtraConfig : size of single lru cache in the form "100000"
-// opts : optional CreateOption values, e.g. WithPatchesReloadableFromMemory()
-func Create(Wurflxml string, Patches []string, CapFilter []string, EngineTarget int, CacheProvider int, CacheExtraConfig string, opts ...CreateOption) (*Wurfl, error) {
-	// apply the optional settings; nil options are ignored
-	cfg := createConfig{}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-
+func Create(Wurflxml string, Patches []string, CapFilter []string, EngineTarget int, CacheProvider int, CacheExtraConfig string) (*Wurfl, error) {
 	w := &Wurfl{}
 
 	w.Wurfl = C.wurfl_create()
@@ -355,16 +327,10 @@ func Create(Wurflxml string, Patches []string, CapFilter []string, EngineTarget 
 		return nil, cErrorToGoError(ret)
 	}
 
-	// setting patches: memory-reloadable patches are read once at load and reused by every later reload
+	// setting patches
 	for i := 0; i < len(Patches); i++ {
 		cpatch := C.CString(Patches[i])
-		var ret C.wurfl_error
-		if cfg.patchesReloadableFromMemory {
-			ret = C.wurfl_add_patch_enabling_reload_from_memory(w.Wurfl, cpatch)
-		} else {
-			ret = C.wurfl_add_patch(w.Wurfl, cpatch)
-		}
-		if ret != C.WURFL_OK {
+		if ret := C.wurfl_add_patch(w.Wurfl, cpatch); ret != C.WURFL_OK {
 			C.free(unsafe.Pointer(cpatch))
 			w.Destroy()
 			return nil, cErrorToGoError(ret)
@@ -650,7 +616,7 @@ func (w *Wurfl) ReloadRoot(newRoot string) error {
 }
 
 // ReloadRootFromMemory reloads the engine from an in-memory data file (format: WurflUpdaterDataFormat*) with no
-// file I/O; the root file is left untouched. Patches need WithPatchesReloadableFromMemory. Do not run reloads concurrently.
+// file I/O; the root file is left untouched. Fails if the engine has patches. Do not run reloads concurrently.
 func (w *Wurfl) ReloadRootFromMemory(data []byte, format int) error {
 	// wurfl_error wurfl_updater_reload_root_from_memory(wurfl_handle hwurfl, const char *data, size_t data_len, wurfl_updater_data_format format);
 	if len(data) == 0 {

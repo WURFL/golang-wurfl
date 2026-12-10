@@ -89,12 +89,7 @@ if err := wengine.ReloadRootFromMemory(data, wurfl.WurflUpdaterDataFormatZip); e
 }
 ```
 
-Patches are re-read from disk on every `ReloadRoot`, and they make `ReloadRootFromMemory` fail with `ErrInputOutputFailure`. To use patches with memory reloads, pass the `WithPatchesReloadableFromMemory()` option to `Create`: patch files are then read once and reapplied by every reload, while later edits to them are ignored until a new `Create`.
-
-``` go
-wengine, err := wurfl.Create("./wurfl.zip", []string{"./patch.xml"}, nil, -1,
-	wurfl.WurflCacheProviderLru, "100000", wurfl.WithPatchesReloadableFromMemory())
-```
+Patches passed to `Create` are re-read from disk on every `ReloadRoot`. `ReloadRootFromMemory` does not support patches: on an engine created with patches it fails with `ErrInputOutputFailure`.
 
 Reloads must not run concurrently: call them from a single goroutine.
 

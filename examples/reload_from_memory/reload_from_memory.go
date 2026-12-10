@@ -180,8 +180,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	// Patches, if any, must be loaded with WithPatchesReloadableFromMemory(), otherwise
-	// ReloadRootFromMemory fails with ErrInputOutputFailure.
+	// No patches: with patches ReloadRootFromMemory fails with ErrInputOutputFailure.
 	engine, err := wurfl.Create(*wurflPath, nil, nil, -1, wurfl.WurflCacheProviderLru, "100000")
 	if err != nil {
 		fmt.Printf("error creating WURFL engine: %v\n", err)
