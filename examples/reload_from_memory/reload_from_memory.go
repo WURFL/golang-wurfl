@@ -133,7 +133,6 @@ func update(ctx context.Context, engine *wurfl.Wurfl, d *downloader, format int)
 	}
 	fmt.Printf("downloaded %d bytes, reloading from memory ...\n", len(data))
 
-	// The buffer is only read during the call: after it returns, data can be released.
 	// Reloads must not run concurrently: here they are sequential by construction.
 	if err := engine.ReloadRootFromMemory(data, format); err != nil {
 		fmt.Printf("reload failed, keeping current data: %v\n", err)

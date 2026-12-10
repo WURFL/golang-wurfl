@@ -273,7 +273,7 @@ type CreateOption func(*createConfig)
 
 // createConfig collects the settings applied by CreateOption values before the engine is loaded.
 type createConfig struct {
-	// patchesReloadableFromMemory makes Create register patches with wurfl_add_patch_enabling_reload_from_memory.
+	// patchesReloadableFromMemory keeps the patches in memory, so that ReloadRootFromMemory can reapply them.
 	patchesReloadableFromMemory bool
 }
 
@@ -640,7 +640,7 @@ func (w *Wurfl) UpdaterStop() error {
 // with it, keeping patches and cache settings. An empty newRoot reloads the current root. Do not run reloads concurrently.
 func (w *Wurfl) ReloadRoot(newRoot string) error {
 	// wurfl_error wurfl_updater_reload_root(wurfl_handle hwurfl, const char *newroot);
-	// a NULL newroot asks libwurfl to reload the file set as root
+	// an empty newRoot is passed as NULL, which reloads the current root
 	var croot *C.char
 	if newRoot != "" {
 		croot = C.CString(newRoot)
@@ -656,14 +656,12 @@ func (w *Wurfl) ReloadRootFromMemory(data []byte, format int) error {
 	if len(data) == 0 {
 		return cErrorToGoError(C.WURFL_ERROR_INVALID_PARAMETER)
 	}
-	// libwurfl only reads the buffer during the call and keeps no reference to it, so no C copy is needed
 	cdata := (*C.char)(unsafe.Pointer(&data[0]))
 	ret := C.wurfl_updater_reload_root_from_memory(w.Wurfl, cdata, C.size_t(len(data)), C.wurfl_updater_data_format(format))
 	return w.reloadError(ret)
 }
 
-// reloadError converts the code returned by a reload into a Go error. It prefers the handle's richer message, but
-// falls back to the returned code because some reload failures are not recorded on the handle.
+// reloadError converts the code returned by a reload into a Go error, with the detailed message when available.
 func (w *Wurfl) reloadError(ret C.wurfl_error) error {
 	if ret == C.WURFL_OK {
 		return nil

@@ -189,15 +189,68 @@ func TestWurfl_ReloadRoot_CurrentRoot(t *testing.T) {
 	root := tempRoot(t)
 	w := newReloadEngine(t, root, nil)
 	info, deviceID := w.GetInfo(), lookupDeviceID(t, w)
+	loadTime := w.GetLastLoadTime()
 	size, mtime := fileState(t, root)
 
+	// load time has a one second resolution: wait so a real reload is visible in GetLastLoadTime
+	time.Sleep(1100 * time.Millisecond)
 	// an empty newRoot reloads the root set at Create
 	require.NoError(t, w.ReloadRoot(""))
 
+	assert.NotEqual(t, loadTime, w.GetLastLoadTime(), "an empty newRoot must actually reload the engine")
 	assertEngineUnchanged(t, w, info, deviceID)
 	newSize, newMtime := fileState(t, root)
 	assert.Equal(t, size, newSize, "reloading the current root must not rewrite it")
 	assert.Equal(t, mtime, newMtime, "reloading the current root must not rewrite it")
+}
+
+func TestWurfl_ReloadRoot_CurrentRootReplacedOnDisk(t *testing.T) {
+	root := tempRoot(t)
+	w := newReloadEngine(t, root, nil)
+	deviceID := lookupDeviceID(t, w)
+
+	// another process (e.g. a sidecar) overwrites the root file in place
+	newZip := zipOf(t, markedXML(t, "ROOT_REPLACED_ON_DISK"))
+	require.NoError(t, os.WriteFile(root, newZip, 0o644))
+	assert.NotContains(t, w.GetInfo(), "ROOT_REPLACED_ON_DISK", "the engine must not see the new file before a reload")
+
+	require.NoError(t, w.ReloadRoot(""))
+
+	assert.Contains(t, w.GetInfo(), "ROOT_REPLACED_ON_DISK")
+	assert.True(t, strings.HasPrefix(w.GetInfo(), "Root:"+root+":"), "a file reload must report the root path")
+	assert.Equal(t, deviceID, lookupDeviceID(t, w))
+	got, err := os.ReadFile(root)
+	require.NoError(t, err)
+	assert.Equal(t, newZip, got, "reloading the current root must not rewrite it")
+}
+
+func TestWurfl_ReloadRoot_CurrentRootBroken(t *testing.T) {
+	tests := []struct {
+		name   string
+		damage func(t *testing.T, root string) // damages the root file after Create
+	}{
+		{name: "missing", damage: func(t *testing.T, root string) { require.NoError(t, os.Remove(root)) }},
+		{name: "corrupted", damage: func(t *testing.T, root string) {
+			require.NoError(t, os.WriteFile(root, []byte("this is not a zip archive"), 0o644))
+		}},
+		{name: "truncated", damage: func(t *testing.T, root string) {
+			_, zipData, _ := loadReloadTestData(t)
+			require.NoError(t, os.WriteFile(root, zipData[:len(zipData)/2], 0o644))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := tempRoot(t)
+			w := newReloadEngine(t, root, nil)
+			info, deviceID := w.GetInfo(), lookupDeviceID(t, w)
+
+			tt.damage(t, root)
+			require.Error(t, w.ReloadRoot(""))
+
+			// a failed reload keeps serving the data loaded at Create
+			assertEngineUnchanged(t, w, info, deviceID)
+		})
+	}
 }
 
 func TestWurfl_ReloadRoot_NewFile(t *testing.T) {
@@ -214,7 +267,7 @@ func TestWurfl_ReloadRoot_NewFile(t *testing.T) {
 	assert.Contains(t, w.GetInfo(), "RELOAD_ROOT_NEW_FILE", "engine is not serving the new data file")
 	assert.Equal(t, deviceID, lookupDeviceID(t, w))
 
-	// libwurfl moves the new file over the root, so the next ReloadRoot("") keeps the new data
+	// the new file replaces the root, so the next ReloadRoot("") keeps the new data
 	rootData, err := os.ReadFile(root)
 	require.NoError(t, err)
 	assert.True(t, bytes.Equal(newZip, rootData), "root file was not replaced with the new data file")
@@ -274,17 +327,16 @@ func TestWurfl_ReloadRoot_RootNotWritable(t *testing.T) {
 	newRoot := filepath.Join(t.TempDir(), "wurfl-new.zip")
 	require.NoError(t, os.WriteFile(newRoot, zipOf(t, markedXML(t, "ROOT_NOT_WRITABLE")), 0o644))
 
-	// the new file loads fine, but libwurfl cannot move it over the root in a read-only directory
+	// the new file is valid, but it cannot replace the root in a read-only directory
 	rootDir := filepath.Dir(root)
 	require.NoError(t, os.Chmod(rootDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(rootDir, 0o755) })
 
-	// libwurfl returns this failure without recording it on the handle: the binding must still report it
 	err := w.ReloadRoot(newRoot)
 	assert.ErrorIs(t, err, wurfl.ErrInternal)
 	assertEngineUnchanged(t, w, info, deviceID)
 	_, statErr := os.Stat(newRoot)
-	assert.NoError(t, statErr, "the new data file must be left in place when the switch fails")
+	assert.NoError(t, statErr, "the new data file must be left in place when the reload fails")
 }
 
 func TestWurfl_ReloadRootFromMemory_Formats(t *testing.T) {
@@ -310,7 +362,7 @@ func TestWurfl_ReloadRootFromMemory_Formats(t *testing.T) {
 
 			assert.Contains(t, w.GetInfo(), marker)
 			assert.Equal(t, deviceID, lookupDeviceID(t, w))
-			// libwurfl reports a memory-loaded engine in GetInfo in place of the root path
+			// after a memory reload GetInfo shows LOAD_FROM_MEMORY in place of the root path
 			assert.True(t, strings.HasPrefix(w.GetInfo(), "Root:LOAD_FROM_MEMORY:"), "GetInfo: %s", w.GetInfo())
 
 			// a memory reload performs no file I/O: the root file is left untouched
@@ -399,7 +451,6 @@ func TestWurfl_ReloadRootFromMemory_BufferNotRetained(t *testing.T) {
 	w := newReloadEngine(t, tempRoot(t), nil)
 	deviceID := lookupDeviceID(t, w)
 
-	// plain XML is parsed straight from the buffer, so it is the format most exposed to a retained pointer
 	data := markedXML(t, "BUFFER_NOT_RETAINED")
 	require.NoError(t, w.ReloadRootFromMemory(data, wurfl.WurflUpdaterDataFormatPlain))
 
@@ -421,7 +472,7 @@ func TestWurfl_ReloadRootFromMemory_DeviceSurvivesReload(t *testing.T) {
 	_, zipData, _ := loadReloadTestData(t)
 	w := newReloadEngine(t, tempRoot(t), nil)
 
-	// a device obtained before the reload keeps a reference to the old engine instance
+	// a device obtained before the reload must stay usable after it
 	d, err := w.LookupUserAgent(reloadTestUA)
 	require.NoError(t, err)
 	brand := d.GetCapability("brand_name")
@@ -548,7 +599,7 @@ func TestWurfl_Create_MissingPatch(t *testing.T) {
 		assert.Nil(t, w)
 		assert.ErrorIs(t, err, wurfl.ErrInputOutputFailure, "options: %d", len(opts))
 
-		// an empty patch path is rejected when the patch is added, before loading
+		// an empty patch path is rejected
 		w, err = wurfl.Create(root, []string{""}, nil, -1, wurfl.WurflCacheProviderLru, "10000", opts...)
 		assert.Nil(t, w)
 		assert.ErrorIs(t, err, wurfl.ErrInvalidParameter, "options: %d", len(opts))
