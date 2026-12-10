@@ -5,10 +5,33 @@
 // net/http into a memory buffer and loaded with ReloadRootFromMemory. The file on disk is never
 // modified: if the process restarts, it loads the on-disk file again until a new download succeeds.
 //
-// Usage:
+// # How to run
 //
-//	SM_UPDATER_DATA_URL=<your WURFL Snapshot URL> \
-//	  go run ./examples/reload_from_memory -wurfl /usr/share/wurfl/wurfl.zip -interval 24h
+// Requirements: the WURFL InFuze C API installed, a wurfl.zip on disk and your WURFL Snapshot URL.
+// The Snapshot URL is never hardcoded: pass it with -url or with the SM_UPDATER_DATA_URL variable.
+// Its file extension (.zip, .gz or .xml) selects the data format.
+//
+// Flags:
+//
+//	-wurfl     WURFL file loaded at startup (default /usr/share/wurfl/wurfl.zip)
+//	-url       WURFL Snapshot URL (default $SM_UPDATER_DATA_URL)
+//	-interval  how often to check for updates, e.g. 24h; 0 (default) updates once and exits
+//
+// From the module root, update once and exit:
+//
+//	export SM_UPDATER_DATA_URL=<your WURFL Snapshot URL>
+//	go run ./examples/reload_from_memory
+//
+// Keep running and check for updates every 24 hours, until Ctrl-C or SIGTERM:
+//
+//	go run ./examples/reload_from_memory -wurfl ./wurfl.zip -interval 24h
+//
+// Or build a binary, e.g. for a container image:
+//
+//	go build -o reload_from_memory ./examples/reload_from_memory
+//	./reload_from_memory -url "$SM_UPDATER_DATA_URL" -interval 24h
+//
+// Library logs are written to stderr.
 package main
 
 import (

@@ -286,7 +286,7 @@ func WithPatchesReloadableFromMemory() CreateOption {
 }
 
 // Version is the current version of this package.
-const Version = "1.34.0"
+const Version = "1.35.0"
 
 // APIVersion returns version of internal InFuze API without an initialized engine
 func APIVersion() string {

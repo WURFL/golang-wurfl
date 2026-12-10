@@ -75,3 +75,29 @@ func main() {
 }
 
 ```
+# Reloading WURFL data at runtime
+
+The engine can switch to new WURFL data without being recreated. Lookups keep working during the reload, and if the reload fails the engine keeps serving the data it already has.
+
+- `ReloadRoot(newRoot string) error` loads a new data file, which must have the same extension as the file passed to `Create`, and replaces the original file with it. An empty `newRoot` reloads the original file, e.g. after another process has replaced it on disk.
+- `ReloadRootFromMemory(data []byte, format int) error` loads WURFL data from a memory buffer, with no file I/O: useful in containers without curl or with a read-only filesystem. `format` is one of `WurflUpdaterDataFormatZip`, `WurflUpdaterDataFormatGz` or `WurflUpdaterDataFormatPlain`. The file on disk is not modified, so a restarted process loads it again. After a memory reload `GetInfo()` reports `LOAD_FROM_MEMORY` in place of the file path.
+
+``` go
+// data holds the WURFL Snapshot, e.g. downloaded with net/http
+if err := wengine.ReloadRootFromMemory(data, wurfl.WurflUpdaterDataFormatZip); err != nil {
+	fmt.Printf("reload failed, keeping current data: %v\n", err)
+}
+```
+
+Patches are re-read from disk on every `ReloadRoot`, and they make `ReloadRootFromMemory` fail with `ErrInputOutputFailure`. To use patches with memory reloads, pass the `WithPatchesReloadableFromMemory()` option to `Create`: patch files are then read once and reapplied by every reload, while later edits to them are ignored until a new `Create`.
+
+``` go
+wengine, err := wurfl.Create("./wurfl.zip", []string{"./patch.xml"}, nil, -1,
+	wurfl.WurflCacheProviderLru, "100000", wurfl.WithPatchesReloadableFromMemory())
+```
+
+Reloads must not run concurrently: call them from a single goroutine and do not mix them with the updater started by `UpdaterStart()`.
+
+To see what happens during a reload, `SetLogPath("-")` and `SetUpdaterLogPath("-")` send the library logs to stderr. Reload messages go to the updater log.
+
+See [examples/reload_from_memory](examples/reload_from_memory/reload_from_memory.go) for a complete program that downloads the WURFL Snapshot with net/http, from the URL in `SM_UPDATER_DATA_URL`, and reloads it from memory.
