@@ -92,6 +92,13 @@ const (
 	WurflUpdaterFrequencyWeekly = C.WURFL_UPDATER_FREQ_WEEKLY
 )
 
+// Data formats accepted by ReloadRootFromMemory: plain XML, a zip archive or a gzip-compressed XML.
+const (
+	WurflUpdaterDataFormatPlain = C.WURFL_UPDATER_DATA_FORMAT_PLAIN
+	WurflUpdaterDataFormatZip   = C.WURFL_UPDATER_DATA_FORMAT_ZIP
+	WurflUpdaterDataFormatGz    = C.WURFL_UPDATER_DATA_FORMAT_GZ
+)
+
 // ORTB2 device types derived from ORTB 2.6 specification
 const (
 	ORTB2DeviceTypeBot              = 0 // Non standard IAB, ScientiaMobile extension to account for Bot/Spider/Crawler
@@ -257,6 +264,25 @@ type Updater interface {
 	UpdaterStop() error
 	SetUpdaterUserAgent(userAgent string) error
 	GetUpdaterUserAgent() string
+	ReloadRoot(newRoot string) error
+	ReloadRootFromMemory(data []byte, format int) error
+}
+
+// CreateOption customizes how Create builds the engine. Options are passed as trailing arguments to Create.
+type CreateOption func(*createConfig)
+
+// createConfig collects the settings applied by CreateOption values before the engine is loaded.
+type createConfig struct {
+	// patchesReloadableFromMemory makes Create register patches with wurfl_add_patch_enabling_reload_from_memory.
+	patchesReloadableFromMemory bool
+}
+
+// WithPatchesReloadableFromMemory keeps the patches in memory so ReloadRootFromMemory can reapply them.
+// Patch files are read once by Create: later edits on disk are ignored by every reload until a new Create.
+func WithPatchesReloadableFromMemory() CreateOption {
+	return func(c *createConfig) {
+		c.patchesReloadableFromMemory = true
+	}
 }
 
 // Version is the current version of this package.
@@ -292,7 +318,16 @@ func Download(url string, folder string) error {
 // DEPRECATED: EngineTarget : As of 1.9.5.0 has no effect anymore
 // CacheProvider : WurflCacheProviderLru
 // CacheExtraConfig : size of single lru cache in the form "100000"
-func Create(Wurflxml string, Patches []string, CapFilter []string, EngineTarget int, CacheProvider int, CacheExtraConfig string) (*Wurfl, error) {
+// opts : optional CreateOption values, e.g. WithPatchesReloadableFromMemory()
+func Create(Wurflxml string, Patches []string, CapFilter []string, EngineTarget int, CacheProvider int, CacheExtraConfig string, opts ...CreateOption) (*Wurfl, error) {
+	// apply the optional settings; nil options are ignored
+	cfg := createConfig{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
 	w := &Wurfl{}
 
 	w.Wurfl = C.wurfl_create()
@@ -320,10 +355,16 @@ func Create(Wurflxml string, Patches []string, CapFilter []string, EngineTarget 
 		return nil, cErrorToGoError(ret)
 	}
 
-	// setting patches
+	// setting patches: memory-reloadable patches are read once at load and reused by every later reload
 	for i := 0; i < len(Patches); i++ {
 		cpatch := C.CString(Patches[i])
-		if ret := C.wurfl_add_patch(w.Wurfl, cpatch); ret != C.WURFL_OK {
+		var ret C.wurfl_error
+		if cfg.patchesReloadableFromMemory {
+			ret = C.wurfl_add_patch_enabling_reload_from_memory(w.Wurfl, cpatch)
+		} else {
+			ret = C.wurfl_add_patch(w.Wurfl, cpatch)
+		}
+		if ret != C.WURFL_OK {
 			C.free(unsafe.Pointer(cpatch))
 			w.Destroy()
 			return nil, cErrorToGoError(ret)
@@ -591,6 +632,44 @@ func (w *Wurfl) UpdaterStop() error {
 		return checkHandleError(w.Wurfl)
 	}
 	return nil
+}
+
+// ReloadRoot reloads the engine from newRoot (same extension as the current root) and replaces the root file
+// with it, keeping patches and cache settings. An empty newRoot reloads the current root. Do not run reloads concurrently.
+func (w *Wurfl) ReloadRoot(newRoot string) error {
+	// wurfl_error wurfl_updater_reload_root(wurfl_handle hwurfl, const char *newroot);
+	// a NULL newroot asks libwurfl to reload the file set as root
+	var croot *C.char
+	if newRoot != "" {
+		croot = C.CString(newRoot)
+		defer C.free(unsafe.Pointer(croot))
+	}
+	return w.reloadError(C.wurfl_updater_reload_root(w.Wurfl, croot))
+}
+
+// ReloadRootFromMemory reloads the engine from an in-memory data file (format: WurflUpdaterDataFormat*) with no
+// file I/O; the root file is left untouched. Patches need WithPatchesReloadableFromMemory. Do not run reloads concurrently.
+func (w *Wurfl) ReloadRootFromMemory(data []byte, format int) error {
+	// wurfl_error wurfl_updater_reload_root_from_memory(wurfl_handle hwurfl, const char *data, size_t data_len, wurfl_updater_data_format format);
+	if len(data) == 0 {
+		return cErrorToGoError(C.WURFL_ERROR_INVALID_PARAMETER)
+	}
+	// libwurfl only reads the buffer during the call and keeps no reference to it, so no C copy is needed
+	cdata := (*C.char)(unsafe.Pointer(&data[0]))
+	ret := C.wurfl_updater_reload_root_from_memory(w.Wurfl, cdata, C.size_t(len(data)), C.wurfl_updater_data_format(format))
+	return w.reloadError(ret)
+}
+
+// reloadError converts the code returned by a reload into a Go error. It prefers the handle's richer message, but
+// falls back to the returned code because some reload failures are not recorded on the handle.
+func (w *Wurfl) reloadError(ret C.wurfl_error) error {
+	if ret == C.WURFL_OK {
+		return nil
+	}
+	if C.wurfl_get_error_code(w.Wurfl) == ret {
+		return checkHandleError(w.Wurfl)
+	}
+	return cErrorToGoError(ret)
 }
 
 // GetAPIVersion returns version of internal InFuze API
