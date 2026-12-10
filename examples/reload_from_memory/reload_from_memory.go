@@ -50,9 +50,6 @@ import (
 	wurfl "github.com/WURFL/golang-wurfl"
 )
 
-// maxDownloadSize caps the downloaded body, so a wrong URL cannot exhaust memory. The full WURFL XML is ~60 MB.
-const maxDownloadSize = 256 << 20
-
 // testUA is the User-Agent looked up before and after every reload, to show the engine keeps working.
 const testUA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
@@ -93,13 +90,9 @@ func (d *downloader) fetch(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("unexpected HTTP status %s", resp.Status)
 	}
 
-	// Read one byte more than the cap: if it arrives, the body is too large.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadSize+1))
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
-	}
-	if len(data) > maxDownloadSize {
-		return nil, fmt.Errorf("download larger than %d bytes", maxDownloadSize)
 	}
 
 	// Store the validators only after a complete download, so a failed one is retried in full.
