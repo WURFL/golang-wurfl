@@ -44,15 +44,12 @@ var reloadTestData struct {
 func loadReloadTestData(t *testing.T) (root string, zipData []byte, xmlData []byte) {
 	t.Helper()
 	reloadTestData.once.Do(func() {
-		for _, candidate := range []string{"/usr/local/share/wurfl/wurfl.zip", "/usr/share/wurfl/wurfl.zip"} {
-			if _, err := os.Stat(candidate); err == nil {
-				reloadTestData.root = candidate
-				break
-			}
-		}
-		if reloadTestData.root == "" {
+		// same wurfl.zip used by the other tests of this package
+		const installed = "/usr/share/wurfl/wurfl.zip"
+		if _, err := os.Stat(installed); err != nil {
 			return
 		}
+		reloadTestData.root = installed
 		reloadTestData.zip, reloadTestData.err = os.ReadFile(reloadTestData.root)
 		if reloadTestData.err != nil {
 			return
