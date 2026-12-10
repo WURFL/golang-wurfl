@@ -3,7 +3,7 @@
 - New WurflUpdaterDataFormatPlain, WurflUpdaterDataFormatZip and WurflUpdaterDataFormatGz constants for ReloadRootFromMemory.
 - Create accepts optional trailing options. New option WithPatchesReloadableFromMemory() keeps patches in memory so memory reloads can reapply them.
   Existing calls to Create are unaffected; code that stores Create in a variable of the old function type must be updated.
-- Reloads must not run concurrently (with each other or with the updater started by UpdaterStart).
+- Reloads must not run concurrently.
 - Documented "-" as stderr for SetLogPath and SetUpdaterLogPath.
 - New example examples/reload_from_memory.
 

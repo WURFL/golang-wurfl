@@ -96,7 +96,7 @@ wengine, err := wurfl.Create("./wurfl.zip", []string{"./patch.xml"}, nil, -1,
 	wurfl.WurflCacheProviderLru, "100000", wurfl.WithPatchesReloadableFromMemory())
 ```
 
-Reloads must not run concurrently: call them from a single goroutine and do not mix them with the updater started by `UpdaterStart()`.
+Reloads must not run concurrently: call them from a single goroutine.
 
 To see what happens during a reload, `SetLogPath("-")` and `SetUpdaterLogPath("-")` send the library logs to stderr. Reload messages go to the updater log.
 
