@@ -517,7 +517,8 @@ func (w *Wurfl) GetAttr(attr int) (int, error) {
 	return int(cvalue), nil
 }
 
-// SetLogPath - set path of main libwurfl log file (updater has a separate log file)
+// SetLogPath - set path of main libwurfl log file (updater has a separate log file).
+// Use "-" to write to stderr, handy in containers. The log is global to the process, not per engine.
 func (w *Wurfl) SetLogPath(LogFile string) error {
 	// wurfl_error wurfl_set_log_path(wurfl_handle hwurfl, const char *log_path);
 	clog := C.CString(LogFile)
@@ -595,7 +596,8 @@ func (w *Wurfl) SetUpdaterDataURLTimeout(ConnectionTimeout int, DataTransferTime
 	return nil
 }
 
-// SetUpdaterLogPath - set path of updater log file
+// SetUpdaterLogPath - set path of updater log file, which also receives ReloadRoot/ReloadRootFromMemory messages.
+// Use "-" to write to stderr. The log is global to the process, not per engine.
 func (w *Wurfl) SetUpdaterLogPath(LogFile string) error {
 	//     LIBWURFLAPI wurfl_error wurfl_updater_set_log_path(wurfl_handle hwurfl, const char* log_path);
 	clog := C.CString(LogFile)
