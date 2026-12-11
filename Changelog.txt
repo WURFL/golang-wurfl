@@ -2,7 +2,7 @@
 - New methods ReloadRoot(newRoot string) and ReloadRootFromMemory(data []byte, format int) to reload WURFL data at runtime, from a file or from a memory buffer.
 - New WurflUpdaterDataFormatPlain, WurflUpdaterDataFormatZip and WurflUpdaterDataFormatGz constants for ReloadRootFromMemory.
 - ReloadRootFromMemory is not supported on engines created with patches (returns ErrInputOutputFailure).
-- Reloads must not run concurrently.
+- Reloads must not run concurrently, nor while the updater started by UpdaterStart is running.
 - Documented "-" as stderr for SetLogPath and SetUpdaterLogPath.
 - New example examples/reload_from_memory.
 

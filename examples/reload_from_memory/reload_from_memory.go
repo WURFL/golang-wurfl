@@ -36,6 +36,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -53,59 +54,37 @@ import (
 // testUA is the User-Agent looked up before and after every reload, to show the engine keeps working.
 const testUA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-// downloader fetches the WURFL Snapshot over HTTP, remembering the validators of the last
-// successful download so that later requests are conditional (HTTP 304 when nothing changed).
-type downloader struct {
-	client       *http.Client
-	url          string
-	etag         string // ETag of the last downloaded file, sent back as If-None-Match
-	lastModified string // Last-Modified of the last downloaded file, sent back as If-Modified-Since
-}
-
-// fetch downloads the file into memory. It returns nil data and nil error when the server
-// answers 304 Not Modified, meaning the loaded data is already the latest one.
-func (d *downloader) fetch(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url, nil)
+// fetch downloads the WURFL Snapshot at dataURL into memory.
+// Errors never include the URL, whose path carries the license key. For simplicity every call downloads
+// the whole file: conditional requests (ETag / If-Modified-Since) are omitted.
+func fetch(ctx context.Context, client *http.Client, dataURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dataURL, nil)
 	if err != nil {
-		return nil, err
-	}
-	if d.etag != "" {
-		req.Header.Set("If-None-Match", d.etag)
-	}
-	if d.lastModified != "" {
-		req.Header.Set("If-Modified-Since", d.lastModified)
+		return nil, errors.New("invalid Snapshot URL")
 	}
 
-	resp, err := d.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
+		// *url.Error embeds the full URL: keep only the underlying cause
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			return nil, uerr.Err
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
 
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotModified:
-		return nil, nil
-	default:
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected HTTP status %s", resp.Status)
 	}
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	// Store the validators only after a complete download, so a failed one is retried in full.
-	d.etag = resp.Header.Get("ETag")
-	d.lastModified = resp.Header.Get("Last-Modified")
-	return data, nil
+	return io.ReadAll(resp.Body)
 }
 
 // formatFromURL picks the ReloadRootFromMemory data format from the file extension in the URL path.
 func formatFromURL(rawURL string) (int, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return 0, err
+		return 0, errors.New("invalid Snapshot URL")
 	}
 	p := strings.ToLower(u.Path)
 	switch {
@@ -116,7 +95,8 @@ func formatFromURL(rawURL string) (int, error) {
 	case strings.HasSuffix(p, ".xml"):
 		return wurfl.WurflUpdaterDataFormatPlain, nil
 	}
-	return 0, fmt.Errorf("cannot infer data format from URL path %q (expected .zip, .gz or .xml)", u.Path)
+	// the path is not printed: it contains the license key
+	return 0, errors.New("cannot infer data format from the Snapshot URL (expected .zip, .gz or .xml)")
 }
 
 // printState prints which data the engine is using and the result of a sample lookup.
@@ -135,16 +115,12 @@ func printState(engine *wurfl.Wurfl, label string) {
 	fmt.Printf("  lookup:       %s (model_name=%s)\n", id, model)
 }
 
-// update downloads the Snapshot and, if it changed, loads it into the running engine.
+// update downloads the Snapshot and loads it into the running engine.
 // On any error the engine keeps serving the data it already has.
-func update(ctx context.Context, engine *wurfl.Wurfl, d *downloader, format int) {
-	data, err := d.fetch(ctx)
+func update(ctx context.Context, engine *wurfl.Wurfl, client *http.Client, dataURL string, format int) {
+	data, err := fetch(ctx, client, dataURL)
 	if err != nil {
 		fmt.Printf("download failed, keeping current data: %v\n", err)
-		return
-	}
-	if data == nil {
-		fmt.Println("WURFL data not modified since last download")
 		return
 	}
 	fmt.Printf("downloaded %d bytes, reloading from memory ...\n", len(data))
@@ -192,9 +168,9 @@ func main() {
 	defer stop()
 
 	// The client timeout bounds the whole request, body download included.
-	d := &downloader{client: &http.Client{Timeout: 5 * time.Minute}, url: *dataURL}
+	client := &http.Client{Timeout: 5 * time.Minute}
 
-	update(ctx, engine, d, format)
+	update(ctx, engine, client, *dataURL, format)
 	if *interval <= 0 {
 		return
 	}
@@ -207,7 +183,7 @@ func main() {
 			fmt.Println("stopping")
 			return
 		case <-ticker.C:
-			update(ctx, engine, d, format)
+			update(ctx, engine, client, *dataURL, format)
 		}
 	}
 }

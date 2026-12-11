@@ -603,7 +603,8 @@ func (w *Wurfl) UpdaterStop() error {
 }
 
 // ReloadRoot reloads the engine from newRoot (same extension as the current root) and replaces the root file
-// with it, keeping patches and cache settings. An empty newRoot reloads the current root. Do not run reloads concurrently.
+// with it, keeping patches and cache settings. An empty newRoot reloads the current root. Do not run reloads concurrently
+// nor while the updater started by UpdaterStart is running.
 func (w *Wurfl) ReloadRoot(newRoot string) error {
 	// wurfl_error wurfl_updater_reload_root(wurfl_handle hwurfl, const char *newroot);
 	// an empty newRoot is passed as NULL, which reloads the current root
@@ -616,7 +617,8 @@ func (w *Wurfl) ReloadRoot(newRoot string) error {
 }
 
 // ReloadRootFromMemory reloads the engine from an in-memory data file (format: WurflUpdaterDataFormat*) with no
-// file I/O; the root file is left untouched. Fails if the engine has patches. Do not run reloads concurrently.
+// file I/O; the root file is left untouched. Fails if the engine has patches. Do not run reloads concurrently
+// nor while the updater started by UpdaterStart is running.
 func (w *Wurfl) ReloadRootFromMemory(data []byte, format int) error {
 	// wurfl_error wurfl_updater_reload_root_from_memory(wurfl_handle hwurfl, const char *data, size_t data_len, wurfl_updater_data_format format);
 	if len(data) == 0 {
