@@ -95,4 +95,4 @@ Reloads must not run concurrently: call them from a single goroutine. Do not mix
 
 To see what happens during a reload, `SetLogPath("-")` and `SetUpdaterLogPath("-")` send the library logs to stderr. Reload messages go to the updater log.
 
-See [examples/reload_from_memory](examples/reload_from_memory/reload_from_memory.go) for a complete program that downloads the WURFL Snapshot with net/http, from the URL in `SM_UPDATER_DATA_URL`, and reloads it from memory.
+`TestWurfl_ReloadRootFromMemory_FromSnapshotURL` in [reload_test.go](reload_test.go) shows the whole flow: it downloads the WURFL Snapshot with net/http, from the URL in `SM_UPDATER_DATA_URL`, and reloads it from memory.

@@ -10,6 +10,8 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -553,4 +555,92 @@ func TestWurfl_Reload_WithPatches(t *testing.T) {
 	require.NoError(t, os.Remove(patch))
 	assert.ErrorIs(t, w.ReloadRoot(""), wurfl.ErrInputOutputFailure, "file reload must fail when the patch is gone")
 	assert.Equal(t, "PatchV2", patchedBrand(t, w))
+}
+
+// TestWurfl_ReloadRootFromMemory_FromSnapshotURL downloads the WURFL Snapshot with net/http and loads it with
+// ReloadRootFromMemory, as an application without curl would. Skipped unless SM_UPDATER_DATA_URL is set.
+func TestWurfl_ReloadRootFromMemory_FromSnapshotURL(t *testing.T) {
+	// set env var SM_UPDATER_DATA_URL to your WURFL Snapshot URL, e.g. https://data.scientiamobile.com/xxxxx/wurfl.zip
+	dataURL := os.Getenv("SM_UPDATER_DATA_URL")
+	if dataURL == "" {
+		t.Skip("SM_UPDATER_DATA_URL environment var not set")
+	}
+	format := snapshotFormat(t, dataURL)
+	data := downloadSnapshot(t, dataURL)
+
+	w := newReloadEngine(t, tempRoot(t), nil)
+	// "-" sends libwurfl logs to stderr, as an application running in a container would do
+	require.NoError(t, w.SetLogPath("-"))
+	require.NoError(t, w.SetUpdaterLogPath("-"))
+	loadTime := w.GetLastLoadTime()
+
+	// load time has a one second resolution: wait so the reload is visible in GetLastLoadTime
+	time.Sleep(1100 * time.Millisecond)
+	require.NoError(t, w.ReloadRootFromMemory(data, format))
+	assert.True(t, strings.HasPrefix(w.GetInfo(), "Root:LOAD_FROM_MEMORY:"), "GetInfo must report a memory reload")
+	assert.NotEqual(t, loadTime, w.GetLastLoadTime(), "the reload must update the load time")
+	assert.NotEmpty(t, w.GetLastUpdated())
+	assertSnapshotLookup(t, w)
+
+	// a periodic update reloads the same kind of data again: the engine keeps serving
+	require.NoError(t, w.ReloadRootFromMemory(data, format))
+	assertSnapshotLookup(t, w)
+}
+
+// snapshotFormat picks the ReloadRootFromMemory format from the file extension of the Snapshot URL.
+// Errors never print the URL: its path carries the license key.
+func snapshotFormat(t *testing.T, dataURL string) int {
+	t.Helper()
+	u, err := url.Parse(dataURL)
+	if err != nil {
+		t.Fatal("SM_UPDATER_DATA_URL is not a valid URL")
+	}
+	p := strings.ToLower(u.Path)
+	switch {
+	case strings.HasSuffix(p, ".zip"):
+		return wurfl.WurflUpdaterDataFormatZip
+	case strings.HasSuffix(p, ".gz"):
+		return wurfl.WurflUpdaterDataFormatGz
+	case strings.HasSuffix(p, ".xml"):
+		return wurfl.WurflUpdaterDataFormatPlain
+	}
+	t.Fatal("cannot infer the data format from SM_UPDATER_DATA_URL (expected .zip, .gz or .xml)")
+	return 0
+}
+
+// downloadSnapshot downloads the Snapshot into memory. Errors never print the URL: its path carries the license key.
+func downloadSnapshot(t *testing.T, dataURL string) []byte {
+	t.Helper()
+	// the client timeout bounds the whole request, body download included
+	client := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := client.Get(dataURL)
+	if err != nil {
+		// *url.Error embeds the full URL: report only the underlying cause
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		t.Fatalf("Snapshot download failed: %v", err)
+	}
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode, "unexpected HTTP status downloading the Snapshot")
+
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err, "reading the Snapshot body")
+	require.NotEmpty(t, data)
+	return data
+}
+
+// assertSnapshotLookup checks that the engine answers a lookup with a device id and a model_name.
+func assertSnapshotLookup(t *testing.T, w *wurfl.Wurfl) {
+	t.Helper()
+	d, err := w.LookupUserAgent(reloadTestUA)
+	require.NoError(t, err)
+	defer d.Destroy()
+	id, err := d.GetDeviceID()
+	require.NoError(t, err)
+	assert.NotEmpty(t, id)
+	model, err := d.GetStaticCap("model_name")
+	require.NoError(t, err)
+	assert.NotEmpty(t, model)
 }

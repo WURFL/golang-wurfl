@@ -4,7 +4,6 @@
 - ReloadRootFromMemory is not supported on engines created with patches (returns ErrInputOutputFailure).
 - Reloads must not run concurrently, nor while the updater started by UpdaterStart is running.
 - Documented "-" as stderr for SetLogPath and SetUpdaterLogPath.
-- New example examples/reload_from_memory.
 
 1.34.0 - June 2026
 - New method GetMandatoryDeviceIds() []string. Requires libwurfl 1.13.5.1 to build.
