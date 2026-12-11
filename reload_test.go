@@ -46,12 +46,16 @@ var reloadTestData struct {
 func loadReloadTestData(t *testing.T) (root string, zipData []byte, xmlData []byte) {
 	t.Helper()
 	reloadTestData.once.Do(func() {
-		// same wurfl.zip used by the other tests of this package
-		const installed = "/usr/share/wurfl/wurfl.zip"
-		if _, err := os.Stat(installed); err != nil {
+		// same wurfl.zip used by the other tests of this package: /usr/local/share/wurfl on macOS, /usr/share/wurfl on Linux
+		for _, installed := range []string{"/usr/local/share/wurfl/wurfl.zip", "/usr/share/wurfl/wurfl.zip"} {
+			if _, err := os.Stat(installed); err == nil {
+				reloadTestData.root = installed
+				break
+			}
+		}
+		if reloadTestData.root == "" {
 			return
 		}
-		reloadTestData.root = installed
 		reloadTestData.zip, reloadTestData.err = os.ReadFile(reloadTestData.root)
 		if reloadTestData.err != nil {
 			return
