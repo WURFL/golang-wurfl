@@ -75,3 +75,24 @@ func main() {
 }
 
 ```
+# Reloading WURFL data at runtime
+
+The engine can switch to new WURFL data without being recreated. Lookups keep working during the reload, and if the reload fails the engine keeps serving the data it already has.
+
+- `ReloadRoot(newRoot string) error` loads a new data file, which must have the same extension as the file passed to `Create`, and replaces the original file with it. An empty `newRoot` reloads the original file, e.g. after another process has replaced it on disk.
+- `ReloadRootFromMemory(data []byte, format int) error` loads WURFL data from a memory buffer, with no file I/O: useful in containers without curl or with a read-only filesystem. `format` is one of `WurflUpdaterDataFormatZip`, `WurflUpdaterDataFormatGz` or `WurflUpdaterDataFormatPlain`. The file on disk is not modified, so a restarted process loads it again. After a memory reload `GetInfo()` reports `LOAD_FROM_MEMORY` in place of the file path.
+
+``` go
+// data holds the WURFL Snapshot, e.g. downloaded with net/http
+if err := wengine.ReloadRootFromMemory(data, wurfl.WurflUpdaterDataFormatZip); err != nil {
+	fmt.Printf("reload failed, keeping current data: %v\n", err)
+}
+```
+
+Patches passed to `Create` are re-read from disk on every `ReloadRoot`. `ReloadRootFromMemory` does not support patches: on an engine created with patches it fails with `ErrInputOutputFailure`.
+
+Reloads must not run concurrently: call them from a single goroutine. Do not mix them with the updater: call `UpdaterStop` before reloading manually.
+
+To see what happens during a reload, `SetLogPath("-")` and `SetUpdaterLogPath("-")` send the library logs to stderr. Reload messages go to the updater log.
+
+`TestWurfl_ReloadRootFromMemory_FromSnapshotURL` in [reload_test.go](reload_test.go) shows the whole flow: it downloads the WURFL Snapshot with net/http, from the URL in `SM_UPDATER_DATA_URL`, and reloads it from memory.

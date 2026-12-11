@@ -92,6 +92,13 @@ const (
 	WurflUpdaterFrequencyWeekly = C.WURFL_UPDATER_FREQ_WEEKLY
 )
 
+// Data formats accepted by ReloadRootFromMemory: plain XML, a zip archive or a gzip-compressed XML.
+const (
+	WurflUpdaterDataFormatPlain = C.WURFL_UPDATER_DATA_FORMAT_PLAIN
+	WurflUpdaterDataFormatZip   = C.WURFL_UPDATER_DATA_FORMAT_ZIP
+	WurflUpdaterDataFormatGz    = C.WURFL_UPDATER_DATA_FORMAT_GZ
+)
+
 // ORTB2 device types derived from ORTB 2.6 specification
 const (
 	ORTB2DeviceTypeBot              = 0 // Non standard IAB, ScientiaMobile extension to account for Bot/Spider/Crawler
@@ -260,7 +267,7 @@ type Updater interface {
 }
 
 // Version is the current version of this package.
-const Version = "1.34.0"
+const Version = "1.35.0"
 
 // APIVersion returns version of internal InFuze API without an initialized engine
 func APIVersion() string {
@@ -476,7 +483,8 @@ func (w *Wurfl) GetAttr(attr int) (int, error) {
 	return int(cvalue), nil
 }
 
-// SetLogPath - set path of main libwurfl log file (updater has a separate log file)
+// SetLogPath - set path of main libwurfl log file (updater has a separate log file).
+// Use "-" to write to stderr, handy in containers. The log is global to the process, not per engine.
 func (w *Wurfl) SetLogPath(LogFile string) error {
 	// wurfl_error wurfl_set_log_path(wurfl_handle hwurfl, const char *log_path);
 	clog := C.CString(LogFile)
@@ -554,7 +562,8 @@ func (w *Wurfl) SetUpdaterDataURLTimeout(ConnectionTimeout int, DataTransferTime
 	return nil
 }
 
-// SetUpdaterLogPath - set path of updater log file
+// SetUpdaterLogPath - set path of updater log file, which also receives ReloadRoot/ReloadRootFromMemory messages.
+// Use "-" to write to stderr. The log is global to the process, not per engine.
 func (w *Wurfl) SetUpdaterLogPath(LogFile string) error {
 	//     LIBWURFLAPI wurfl_error wurfl_updater_set_log_path(wurfl_handle hwurfl, const char* log_path);
 	clog := C.CString(LogFile)
@@ -591,6 +600,44 @@ func (w *Wurfl) UpdaterStop() error {
 		return checkHandleError(w.Wurfl)
 	}
 	return nil
+}
+
+// ReloadRoot reloads the engine from newRoot (same extension as the current root) and replaces the root file
+// with it, keeping patches and cache settings. An empty newRoot reloads the current root. Do not run reloads concurrently
+// nor while the updater started by UpdaterStart is running.
+func (w *Wurfl) ReloadRoot(newRoot string) error {
+	// wurfl_error wurfl_updater_reload_root(wurfl_handle hwurfl, const char *newroot);
+	// an empty newRoot is passed as NULL, which reloads the current root
+	var croot *C.char
+	if newRoot != "" {
+		croot = C.CString(newRoot)
+		defer C.free(unsafe.Pointer(croot))
+	}
+	return w.reloadError(C.wurfl_updater_reload_root(w.Wurfl, croot))
+}
+
+// ReloadRootFromMemory reloads the engine from an in-memory data file (format: WurflUpdaterDataFormat*) with no
+// file I/O; the root file is left untouched. Fails if the engine has patches. Do not run reloads concurrently
+// nor while the updater started by UpdaterStart is running.
+func (w *Wurfl) ReloadRootFromMemory(data []byte, format int) error {
+	// wurfl_error wurfl_updater_reload_root_from_memory(wurfl_handle hwurfl, const char *data, size_t data_len, wurfl_updater_data_format format);
+	if len(data) == 0 {
+		return cErrorToGoError(C.WURFL_ERROR_INVALID_PARAMETER)
+	}
+	cdata := (*C.char)(unsafe.Pointer(&data[0]))
+	ret := C.wurfl_updater_reload_root_from_memory(w.Wurfl, cdata, C.size_t(len(data)), C.wurfl_updater_data_format(format))
+	return w.reloadError(ret)
+}
+
+// reloadError converts the code returned by a reload into a Go error, with the detailed message when available.
+func (w *Wurfl) reloadError(ret C.wurfl_error) error {
+	if ret == C.WURFL_OK {
+		return nil
+	}
+	if C.wurfl_get_error_code(w.Wurfl) == ret {
+		return checkHandleError(w.Wurfl)
+	}
+	return cErrorToGoError(ret)
 }
 
 // GetAPIVersion returns version of internal InFuze API
