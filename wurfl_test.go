@@ -1425,6 +1425,16 @@ func (m *MockWurfl) GetAttr(attr int) (int, error) {
 	return 0, nil
 }
 
+// ReloadRoot mocks a successful reload from file
+func (m *MockWurfl) ReloadRoot(newRoot string) error {
+	return nil
+}
+
+// ReloadRootFromMemory mocks a successful reload from a memory buffer
+func (m *MockWurfl) ReloadRootFromMemory(data []byte, format int) error {
+	return nil
+}
+
 func TestWurfl_Mock(t *testing.T) {
 
 	// ExampleService simulates a service that uses the Wurfl Handler

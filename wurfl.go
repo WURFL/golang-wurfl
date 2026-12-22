@@ -227,6 +227,8 @@ type WurflHandler interface {
 	GetAttr(attr int) (int, error)
 	GetLastUpdated() string
 	GetMandatoryDeviceIds() []string
+	ReloadRoot(newRoot string) error
+	ReloadRootFromMemory(data []byte, format int) error
 }
 
 // DeviceHandler defines API methods for the Wurfl Device handle
@@ -267,7 +269,7 @@ type Updater interface {
 }
 
 // Version is the current version of this package.
-const Version = "1.35.0"
+const Version = "1.35.1"
 
 // APIVersion returns version of internal InFuze API without an initialized engine
 func APIVersion() string {
@@ -327,10 +329,10 @@ func Create(Wurflxml string, Patches []string, CapFilter []string, EngineTarget 
 		return nil, cErrorToGoError(ret)
 	}
 
-	// setting patches
+	// setting patches: libwurfl keeps their content in memory, as ReloadRootFromMemory cannot read them from disk
 	for i := 0; i < len(Patches); i++ {
 		cpatch := C.CString(Patches[i])
-		if ret := C.wurfl_add_patch(w.Wurfl, cpatch); ret != C.WURFL_OK {
+		if ret := C.wurfl_add_patch_enabling_reload_from_memory(w.Wurfl, cpatch); ret != C.WURFL_OK {
 			C.free(unsafe.Pointer(cpatch))
 			w.Destroy()
 			return nil, cErrorToGoError(ret)
@@ -603,8 +605,8 @@ func (w *Wurfl) UpdaterStop() error {
 }
 
 // ReloadRoot reloads the engine from newRoot (same extension as the current root) and replaces the root file
-// with it, keeping patches and cache settings. An empty newRoot reloads the current root. Do not run reloads concurrently
-// nor while the updater started by UpdaterStart is running.
+// with it, keeping cache settings and patches as read by Create. An empty newRoot reloads the current root.
+// Do not run reloads concurrently nor while the updater started by UpdaterStart is running.
 func (w *Wurfl) ReloadRoot(newRoot string) error {
 	// wurfl_error wurfl_updater_reload_root(wurfl_handle hwurfl, const char *newroot);
 	// an empty newRoot is passed as NULL, which reloads the current root
@@ -617,7 +619,7 @@ func (w *Wurfl) ReloadRoot(newRoot string) error {
 }
 
 // ReloadRootFromMemory reloads the engine from an in-memory data file (format: WurflUpdaterDataFormat*) with no
-// file I/O; the root file is left untouched. Fails if the engine has patches. Do not run reloads concurrently
+// file I/O; the root file is left untouched. Patches are kept as read by Create. Do not run reloads concurrently
 // nor while the updater started by UpdaterStart is running.
 func (w *Wurfl) ReloadRootFromMemory(data []byte, format int) error {
 	// wurfl_error wurfl_updater_reload_root_from_memory(wurfl_handle hwurfl, const char *data, size_t data_len, wurfl_updater_data_format format);
@@ -961,7 +963,6 @@ func (w *Wurfl) GetHeaderQuality(r *http.Request) (HeaderQuality, error) {
 	hq := C.wurfl_important_header_uach_quality(cih)
 	return HeaderQuality(hq), nil
 }
-
 
 // GetMandatoryDeviceIds returns a slice containing all mandatory wurfl_id present in wurfl.zip (requires libwurfl 1.13.5.1 or above)
 func (w *Wurfl) GetMandatoryDeviceIds() []string {

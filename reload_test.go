@@ -539,26 +539,28 @@ func TestWurfl_Reload_DestroyedEngine(t *testing.T) {
 }
 
 func TestWurfl_Reload_WithPatches(t *testing.T) {
-	// patches are re-read from disk on every file reload and make memory reloads fail
+	// patches are kept in memory by Create: every reload re-applies them without reading the patch file again
 	_, zipData, _ := loadReloadTestData(t)
 	patch := filepath.Join(t.TempDir(), "patch.xml")
 	writeTestPatch(t, patch, "PatchV1")
 	w := newReloadEngine(t, tempRoot(t), []string{patch})
 	assert.Equal(t, "PatchV1", patchedBrand(t, w))
 
-	writeTestPatch(t, patch, "PatchV2")
-	require.NoError(t, w.ReloadRoot(""))
-	assert.Equal(t, "PatchV2", patchedBrand(t, w), "file reload must re-read the patch from disk")
+	// checkReloads runs both kinds of reload and expects the original patch to survive
+	checkReloads := func(state string) {
+		require.NoError(t, w.ReloadRootFromMemory(zipData, wurfl.WurflUpdaterDataFormatZip), state)
+		assert.Equal(t, "PatchV1", patchedBrand(t, w), "memory reload, "+state)
+		require.NoError(t, w.ReloadRoot(""), state)
+		assert.Equal(t, "PatchV1", patchedBrand(t, w), "file reload, "+state)
+	}
 
-	info := w.GetInfo()
-	err := w.ReloadRootFromMemory(zipData, wurfl.WurflUpdaterDataFormatZip)
-	assert.ErrorIs(t, err, wurfl.ErrInputOutputFailure, "memory reload must fail when the engine has patches")
-	assert.Equal(t, info, w.GetInfo())
-	assert.Equal(t, "PatchV2", patchedBrand(t, w))
+	checkReloads("patch file unchanged")
+
+	writeTestPatch(t, patch, "PatchV2")
+	checkReloads("patch file changed")
 
 	require.NoError(t, os.Remove(patch))
-	assert.ErrorIs(t, w.ReloadRoot(""), wurfl.ErrInputOutputFailure, "file reload must fail when the patch is gone")
-	assert.Equal(t, "PatchV2", patchedBrand(t, w))
+	checkReloads("patch file removed")
 }
 
 // TestWurfl_ReloadRootFromMemory_FromSnapshotURL downloads the WURFL Snapshot with net/http and loads it with
